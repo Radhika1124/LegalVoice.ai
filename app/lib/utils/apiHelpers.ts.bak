@@ -1,0 +1,212 @@
+import { NextResponse } from 'next/server';
+import { 
+  ApiResponse, 
+  PaginatedApiResponse, 
+  PaginationMeta, 
+  createSuccessResponse, 
+  createErrorResponse,
+  createPaginatedResponse
+} from '../types/apiTypes';
+
+/**
+ * Creates a consistent API response from Next.js API routes
+ */
+export function apiResponse<T>(
+  data: T,
+  message?: string,
+  status: number = 200
+): NextResponse {
+  const response = createSuccessResponse(data, message);
+  return NextResponse.json(response, { status });
+}
+
+/**
+ * Creates a consistent error response from Next.js API routes
+ */
+export function apiErrorResponse(
+  code: string,
+  message: string,
+  details?: any,
+  status: number = 400
+): NextResponse {
+  const response = createErrorResponse(code, message, details);
+  return NextResponse.json(response, { status });
+}
+
+/**
+ * Creates a consistent paginated response from Next.js API routes
+ */
+export function apiPaginatedResponse<T>(
+  data: T[],
+  meta: PaginationMeta,
+  message?: string,
+  status: number = 200
+): NextResponse {
+  const response = createPaginatedResponse(data, meta, message);
+  return NextResponse.json(response, { status });
+}
+
+/**
+ * Processes backend API responses to match our frontend API response format
+ * Use this when calling external APIs that don't follow our format
+ */
+export function processApiResponse<T>(data: any): ApiResponse<T> {
+  // If the response is already in our format, return it
+  if (data && (data.status === 'success' || data.status === 'error')) {
+    return data as ApiResponse<T>;
+  }
+
+  // Otherwise, transform it to our format
+  return createSuccessResponse<T>(data);
+}
+
+/**
+ * Helper to create pagination metadata
+ */
+export function createPaginationMeta(
+  page: number,
+  perPage: number,
+  total: number
+): PaginationMeta {
+  const totalPages = Math.ceil(total / perPage);
+  
+  return {
+    page,
+    perPage,
+    totalPages,
+    totalItems: total,
+    hasNextPage: page < totalPages,
+    hasPrevPage: page > 1
+  };
+}
+
+/**
+ * Handles API errors consistently across the application
+ */
+export async function handleApiRequest<T>(
+  requestFn: () => Promise<T>
+): Promise<NextResponse> {
+  try {
+    const result = await requestFn();
+    return apiResponse(result);
+  } catch (error: any) {
+    console.error('API Error:', error);
+    
+    const errorCode = error.code || 'internal_error';
+    const errorMessage = error.message || 'An unexpected error occurred';
+    const statusCode = error.status || 500;
+    
+    return apiErrorResponse(errorCode, errorMessage, error.details, statusCode);
+  }
+}
+
+/**
+ * Convert snake_case response to camelCase
+ */
+export function toCamelCase<T>(data: any): T {
+  if (data === null || data === undefined) {
+    return data;
+  }
+  
+  if (Array.isArray(data)) {
+    return data.map(item => toCamelCase(item)) as unknown as T;
+  }
+  
+  if (typeof data === 'object') {
+    const result: any = {};
+    
+    for (const key in data) {
+      if (Object.prototype.hasOwnProperty.call(data, key)) {
+        const camelKey = key.replace(/_([a-z])/g, (_, letter) => letter.toUpperCase());
+        result[camelKey] = toCamelCase(data[key]);
+      }
+    }
+    
+    return result as T;
+  }
+  
+  return data as T;
+}
+
+/**
+ * Convert camelCase to snake_case
+ */
+export function toSnakeCase<T>(data: any): T {
+  if (data === null || data === undefined) {
+    return data;
+  }
+  
+  if (Array.isArray(data)) {
+    return data.map(item => toSnakeCase(item)) as unknown as T;
+  }
+  
+  if (typeof data === 'object') {
+    const result: any = {};
+    
+    for (const key in data) {
+      if (Object.prototype.hasOwnProperty.call(data, key)) {
+        const snakeKey = key.replace(/([A-Z])/g, '_$1').toLowerCase();
+        result[snakeKey] = toSnakeCase(data[key]);
+      }
+    }
+    
+    return result as T;
+  }
+  
+  return data as T;
+}
+
+/**
+ * Handles common API errors and returns appropriate responses
+ */
+export function handleApiError(error: any) {
+  console.error('API Error:', error);
+
+  // Handle MongoDB validation errors
+  if (error.name === 'ValidationError') {
+    return apiErrorResponse(
+      'validation_error',
+      'Validation failed',
+      error.errors,
+      400
+    );
+  }
+
+  // Handle MongoDB duplicate key errors
+  if (error.code === 11000) {
+    return apiErrorResponse(
+      'duplicate_key',
+      'A record with this key already exists',
+      error.keyValue,
+      409
+    );
+  }
+
+  // Handle authentication errors
+  if (error.name === 'UnauthorizedError' || error.message?.includes('unauthorized')) {
+    return apiErrorResponse(
+      'unauthorized',
+      'Authentication is required to access this resource',
+      null,
+      401
+    );
+  }
+
+  // Handle not found errors
+  if (error.message?.includes('not found') || error.message?.includes('Not found')) {
+    return apiErrorResponse(
+      'not_found',
+      'The requested resource was not found',
+      null,
+      404
+    );
+  }
+
+  // Generic server error
+  return apiErrorResponse(
+    'internal_error',
+    'An unexpected error occurred',
+    process.env.NODE_ENV === 'development' ? error.message : null,
+    500
+  );
+} 
